@@ -23,7 +23,10 @@ import { FavoritesModule } from './modules/favorites/favorites.module';
         autoLoadEntities: true,
         synchronize: false,
         migrations: [__dirname + '/migrations/*{.ts,.js}'],
-        ssl: { rejectUnauthorized: false },
+        ssl:
+          configService.get('DATABASE_SSL') === 'true'
+            ? { rejectUnauthorized: false }
+            : false,
       }),
     }),
     AuthModule,

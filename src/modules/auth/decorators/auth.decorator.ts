@@ -1,5 +1,5 @@
 import { applyDecorators, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth } from '@nestjs/swagger';
+import { ApiCookieAuth } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../../common/guards/roles.guard';
 import { Roles } from '../../../common/decorators/roles.decorator';
@@ -10,7 +10,7 @@ export function Auth(...roles: UserRole[]) {
 
   return applyDecorators(
     UseGuards(...guards),
-    ApiBearerAuth('access-token'),
+    ApiCookieAuth('access-token'),
     Roles(...roles),
   );
 }

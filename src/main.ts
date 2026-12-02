@@ -7,13 +7,19 @@ if (!globalThis.crypto) {
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
+  app.use(cookieParser());
+
+  // CORS abierto: refleja cualquier origen. Con cookies no se puede usar
+  // origin '*' (el navegador lo rechaza), por eso origin: true + credentials.
   app.enableCors({
-    origin: '*',
+    origin: true,
+    credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
   });
@@ -32,12 +38,9 @@ async function bootstrap() {
       'API REST para gestión de productos, categorías, favoritos y autenticación con JWT.',
     )
     .setVersion('1.0')
-    .addBearerAuth(
-      {
-        type: 'http',
-        scheme: 'bearer',
-        bearerFormat: 'JWT',
-      },
+    .addCookieAuth(
+      'access_token',
+      { type: 'apiKey', in: 'cookie' },
       'access-token',
     )
     .build();

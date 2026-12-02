@@ -1,6 +1,6 @@
 # Gestión de Productos API
 
-API REST para la administración de productos, categorías y favoritos, con autenticación por JWT y control de acceso basado en roles (RBAC). Construida con [NestJS](https://nestjs.com/), [TypeORM](https://typeorm.io/) y PostgreSQL (compatible con [Supabase](https://supabase.com/)).
+API REST para la administración de productos, categorías y favoritos, con autenticación por JWT (enviado en una cookie `httpOnly`) y control de acceso basado en roles (RBAC). Construida con [NestJS](https://nestjs.com/), [TypeORM](https://typeorm.io/) y PostgreSQL (local, en Docker o remoto como [Supabase](https://supabase.com/)).
 
 ## Tabla de contenidos
 
@@ -22,7 +22,7 @@ API REST para la administración de productos, categorías y favoritos, con aute
 | Framework | NestJS 11 |
 | Lenguaje | TypeScript |
 | Base de datos | PostgreSQL (TypeORM) |
-| Autenticación | JWT (`@nestjs/jwt` + `passport-jwt`) |
+| Autenticación | JWT (`@nestjs/jwt` + `passport-jwt`) en cookie `httpOnly` (`cookie-parser`) |
 | Validación | `class-validator` / `class-transformer` |
 | Documentación de API | Swagger (`@nestjs/swagger`) |
 | Testing | Jest + Supertest |
@@ -41,7 +41,7 @@ src/
 ├── migrations/            # Migraciones de TypeORM (fuente de verdad del esquema)
 ├── data-source.ts         # Configuración de conexión usada por la CLI de TypeORM
 ├── app.module.ts
-└── main.ts                # Bootstrap: CORS, ValidationPipe global, Swagger
+└── main.ts                # Bootstrap: cookie-parser, CORS, ValidationPipe global, Swagger
 ```
 
 Cada módulo sigue la misma convención interna: `*.controller.ts` (rutas), `*.service.ts` (lógica de negocio), `dto/` (validación de entrada) y `entities/` (modelo de datos/TypeORM).
@@ -49,13 +49,13 @@ Cada módulo sigue la misma convención interna: `*.controller.ts` (rutas), `*.s
 ## Requisitos previos
 
 - Node.js 20 o superior
-- Una base de datos PostgreSQL accesible (se recomienda un proyecto de [Supabase](https://supabase.com/), gratuito y sin necesidad de instalar Postgres localmente)
+- Una base de datos PostgreSQL accesible: local, un contenedor Docker (ej. `postgres:17`) o remota como [Supabase](https://supabase.com/)
 
 ## Instalación y configuración
 
 ```bash
 git clone <url-del-repositorio>
-cd gestion-productos-api
+cd gestion-de-productos
 npm install
 ```
 
@@ -70,9 +70,19 @@ Completa `.env` con tus propios valores:
 | Variable | Descripción |
 |---|---|
 | `PORT` | Puerto en el que corre la API (por defecto `3000`). |
-| `DATABASE_URL` | Cadena de conexión a tu base de datos PostgreSQL. En Supabase: **Project Settings → Database → Connection string** (usa el *Session pooler*, puerto `5432`). |
+| `DATABASE_URL` | Cadena de conexión a PostgreSQL. Ej. local: `postgresql://usuario:password@localhost:5432/gestion_productos`. En Supabase: **Project Settings → Database → Connection string** (*Session pooler*, puerto `5432`). |
+| `DATABASE_SSL` | `true` para bases remotas que exigen SSL (Supabase); `false` (por defecto) para local/Docker. |
 | `JWT_SECRET` | Clave secreta para firmar los tokens JWT. Usa un valor largo y aleatorio, nunca el del `.env.example`. |
 | `JWT_EXPIRES_IN` | Vigencia del token (ej. `1d`, `12h`). |
+| `COOKIE_SAMESITE` | `lax` (por defecto), `strict` o `none`. Usa `none` si el frontend está en otro dominio. |
+| `COOKIE_SECURE` | `true` para enviar la cookie solo por HTTPS (obligatorio con `COOKIE_SAMESITE=none`). Por defecto `false`. |
+| `COOKIE_MAX_AGE_MS` | Duración de la cookie en milisegundos (por defecto `86400000`, 1 día). |
+
+La base de datos debe existir antes de migrar. Ejemplo con un contenedor de Postgres:
+
+```bash
+docker exec <contenedor> psql -U postgres -c "CREATE ROLE gestion_productos LOGIN PASSWORD '<password>';" -c "CREATE DATABASE gestion_productos OWNER gestion_productos;"
+```
 
 Con la base de datos ya configurada, aplica las migraciones para crear el esquema:
 
@@ -112,22 +122,31 @@ Con el servidor corriendo, la documentación completa de la API está disponible
 http://localhost:3000/api/docs
 ```
 
-Ahí puedes ver cada endpoint, su cuerpo de petición/respuesta esperado, y probarlo directamente autenticándote con el botón **Authorize** (pega el `accessToken` que devuelve `/auth/login`).
+Ahí puedes ver cada endpoint, su cuerpo de petición/respuesta esperado, y probarlo directamente autenticándote: haz `POST /auth/login` desde Swagger y el navegador guardará la cookie `access_token`, que se enviará automáticamente en las siguientes peticiones.
 
 ## Autenticación y roles
 
-La API usa JWT con dos roles: `admin` y `user`.
+La API usa JWT con dos roles: `admin` y `user`. El token viaja **únicamente en una cookie**, no en el header `Authorization`.
 
 1. El usuario se registra (`POST /auth/register`) o inicia sesión (`POST /auth/login`).
-2. La API responde con un `accessToken` que incluye el `id`, `email` y `role` del usuario.
-3. Ese token debe enviarse en cada petición a una ruta protegida:
-
-```
-Authorization: Bearer <accessToken>
-```
+2. La API responde con el `user` en el body y envía el JWT (con `id`, `email` y `role`) en la cookie `access_token` (`httpOnly`, `Path=/`, `SameSite` y `Secure` configurables por entorno).
+3. El navegador reenvía la cookie en cada petición; el JavaScript del frontend no puede leerla.
 
 - El token expira según `JWT_EXPIRES_IN`. Si expira o es inválido, la API responde `401 Unauthorized`.
-- Como el JWT es *stateless*, el servidor no invalida tokens activamente: `POST /auth/logout` solo confirma la acción; quien cierra la sesión realmente es el cliente, descartando el token guardado.
+- `POST /auth/logout` borra la cookie en el navegador. El JWT es *stateless*: el servidor no lo revoca, simplemente deja de enviarse.
+
+### CORS y frontend
+
+CORS está abierto: la API acepta cualquier origen (lo refleja en `Access-Control-Allow-Origin`) y permite credenciales. El frontend debe enviar las cookies:
+
+```ts
+// fetch
+fetch('http://localhost:3000/auth/login', { method: 'POST', credentials: 'include', /* ... */ });
+// Angular HttpClient
+this.http.post(url, body, { withCredentials: true });
+```
+
+Para un frontend en otro dominio (cross-site) configura `COOKIE_SAMESITE=none` y `COOKIE_SECURE=true` y sirve la API por HTTPS; en `localhost` basta con los valores por defecto.
 
 **Cuenta admin sembrada por la migración** (solo para desarrollo/pruebas — cambia la contraseña si vas a exponer la API fuera de un entorno controlado):
 
@@ -149,7 +168,7 @@ En errores de validación, `message` es un arreglo con un string por cada campo 
 | Código | Significado |
 |---|---|
 | `400` | Datos inválidos (body no cumple las reglas de validación). |
-| `401` | Falta el token, es inválido o expiró. |
+| `401` | Falta la cookie del token, es inválido o expiró. |
 | `403` | El usuario está autenticado pero no tiene el rol requerido. |
 | `404` | El recurso solicitado no existe. |
 | `409` | Conflicto (ej. correo o nombre duplicado). |
@@ -158,8 +177,9 @@ En errores de validación, `message` es un arreglo con un string por cada campo 
 
 | Método | Ruta | Auth | Rol |
 |---|---|---|---|
-| `POST` | `/auth/register` | No | — |
-| `POST` | `/auth/login` | No | — |
+| `GET` | `/` | No | — (estado de la API) |
+| `POST` | `/auth/register` | No | — (fija la cookie) |
+| `POST` | `/auth/login` | No | — (fija la cookie) |
 | `POST` | `/auth/logout` | Sí | cualquiera |
 | `GET` | `/users/me` | Sí | cualquiera |
 | `PATCH` | `/users/me/password` | Sí | cualquiera |
